@@ -1,0 +1,74 @@
+name: Build and Deploy Authy to Azure VM
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  IMAGE_NAME: authy
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ secrets.GHCR_USERNAME }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE_ID=ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+          IMAGE_ID=$(echo $IMAGE_ID | tr '[:upper:]' '[:lower:]')
+
+          docker build -t $IMAGE_ID:latest .
+          docker push $IMAGE_ID:latest
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+
+    steps:
+      - name: Deploy to Azure VM over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.AZURE_VM_HOST }}
+          username: ${{ secrets.AZURE_VM_USERNAME }}
+          key: ${{ secrets.AZURE_VM_SSH_KEY }}
+          script: |
+            set -e
+
+            IMAGE_ID=ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+            IMAGE_ID=$(echo $IMAGE_ID | tr '[:upper:]' '[:lower:]')
+
+            echo "Logging into GHCR on VM..."
+            echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
+
+            echo "Pulling latest image..."
+            docker pull $IMAGE_ID:latest
+
+            echo "Stopping old container..."
+            docker stop authy || true
+            docker rm authy || true
+
+            echo "Starting new container..."
+            docker run -d \
+              --name authy \
+              --restart always \
+              --env-file /opt/authy/.env \
+              -p 3000:3000 \
+              $IMAGE_ID:latest
+
+            echo "Running Prisma migrations..."
+            docker exec authy npx prisma migrate deploy

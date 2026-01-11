@@ -1,0 +1,17 @@
+node_modules
+npm-debug.log
+Dockerfile*
+.dockerignore
+.git
+.gitignore
+dist
+.env
+.env.local
+.env.*
+coverage
+*.log
+*.md
+.vscode
+.idea
+
+
